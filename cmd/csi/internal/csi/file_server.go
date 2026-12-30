@@ -31,9 +31,10 @@ type FileServer struct {
 	csipb.UnimplementedControllerServer
 	csipb.UnimplementedNodeServer
 
-	cfg     PluginConfig
-	ctrl    *Controller
-	mounter NodeMounter
+	cfg      PluginConfig
+	ctrl     *Controller
+	mounter  NodeMounter
+	sessions fileSessions
 }
 
 // NewFileServer constructs a CSI v1 gRPC server for file.csi.grove.leaflow.cloud.
@@ -133,6 +134,13 @@ func (s *FileServer) CreateVolume(ctx context.Context, req *csipb.CreateVolumeRe
 		return nil, status.Errorf(codes.InvalidArgument, "unsupported provisioningMode %q (expected file-system or access-point)", provMode)
 	}
 
+	transport := params["transport"]
+	if isAccessPoint && transport == "" {
+		transport = sessionTransport
+	}
+	if transport != "" && (transport != sessionTransport || !isAccessPoint) {
+		return nil, status.Error(codes.InvalidArgument, "mount-session requires access-point provisioning")
+	}
 	fileSystemID := firstParam(params, "fileSystemId", "file_system_id")
 	if isAccessPoint && fileSystemID == "" {
 		return nil, status.Error(codes.InvalidArgument, "fileSystemId parameter is required when provisioningMode is access-point")
@@ -183,6 +191,12 @@ func (s *FileServer) CreateVolume(ctx context.Context, req *csipb.CreateVolumeRe
 		ctxKeyFileSystemID:     out.FileSystemID,
 		ctxKeyMountTargetID:    out.MountTargetID,
 		ctxKeyProvisioningMode: out.ProvisioningMode,
+	}
+	if transport != "" {
+		if out.AccessPointID == "" || out.MountTargetID == "" || out.FileSystemID != fileSystemID {
+			return nil, status.Error(codes.FailedPrecondition, "missing protected volume identity")
+		}
+		volCtx["transport"] = transport
 	}
 	if out.AccessPointID != "" {
 		volCtx[ctxKeyAccessPointID] = out.AccessPointID
@@ -268,6 +282,7 @@ func (s *FileServer) ValidateVolumeCapabilities(ctx context.Context, req *csipb.
 		volCtx[ctxKeyMountTargetID] = resolved.MountTargetID
 		if resolved.AccessPointID != "" {
 			volCtx[ctxKeyAccessPointID] = resolved.AccessPointID
+			volCtx["transport"] = sessionTransport
 		}
 	}
 
@@ -314,6 +329,16 @@ func (s *FileServer) NodeStageVolume(ctx context.Context, req *csipb.NodeStageVo
 	}
 
 	volCtx := req.GetVolumeContext()
+	defer s.sessions.lock(req.GetVolumeId())()
+	if volCtx["transport"] == sessionTransport {
+		if err := s.stageSession(ctx, req, stagingPath); err != nil {
+			return nil, err
+		}
+		return &csipb.NodeStageVolumeResponse{}, nil
+	}
+	if _, active := s.sessions.active.Load(req.GetVolumeId()); active || volCtx["transport"] != "" || volCtx[ctxKeyAccessPointID] != "" || len(req.GetSecrets()) > 0 {
+		return nil, status.Error(codes.FailedPrecondition, "authenticated mount required")
+	}
 	server := strings.TrimSpace(volCtx[ctxKeyNFSServer])
 	exportPath := strings.TrimSpace(volCtx[ctxKeyNFSExportPath])
 	if server == "" || exportPath == "" {
@@ -346,8 +371,21 @@ func (s *FileServer) NodeUnstageVolume(ctx context.Context, req *csipb.NodeUnsta
 	if stagingPath == "" {
 		return nil, status.Error(codes.InvalidArgument, "staging_target_path is required")
 	}
+	defer s.sessions.lock(req.GetVolumeId())()
+	value, active := s.sessions.active.Load(req.GetVolumeId())
+	if active && value.(*stagedMount).path != stagingPath {
+		return nil, status.Error(codes.FailedPrecondition, "staging path mismatch")
+	}
 	if err := s.mounter.Unmount(ctx, stagingPath); err != nil {
 		return nil, status.Errorf(codes.Internal, "unstage file volume %s: %v", req.GetVolumeId(), err)
+	}
+	if active {
+		st := value.(*stagedMount)
+		st.cancel()
+		if err := st.session.Revoke(ctx); err != nil {
+			return nil, status.Error(codes.Unavailable, "revocation pending")
+		}
+		s.sessions.active.Delete(req.GetVolumeId())
 	}
 	return &csipb.NodeUnstageVolumeResponse{}, nil
 }
@@ -371,6 +409,15 @@ func (s *FileServer) NodePublishVolume(ctx context.Context, req *csipb.NodePubli
 	if mode := req.GetVolumeCapability().GetAccessMode().GetMode(); mode == csipb.VolumeCapability_AccessMode_SINGLE_NODE_READER_ONLY ||
 		mode == csipb.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY {
 		readOnly = true
+	}
+	defer s.sessions.lock(req.GetVolumeId())()
+	if value, active := s.sessions.active.Load(req.GetVolumeId()); active {
+		st := value.(*stagedMount)
+		if st.path != stagingPath || st.session.Path() == "" || st.scope.ReadOnly && !readOnly {
+			return nil, status.Error(codes.FailedPrecondition, "invalid staged session")
+		}
+	} else if req.GetVolumeContext()["transport"] != "" || req.GetVolumeContext()[ctxKeyAccessPointID] != "" {
+		return nil, status.Error(codes.FailedPrecondition, "stage authenticated volume first")
 	}
 	if err := s.mounter.BindMount(ctx, stagingPath, targetPath, readOnly, nil); err != nil {
 		return nil, status.Errorf(codes.Internal, "publish file volume %s: %v", req.GetVolumeId(), err)

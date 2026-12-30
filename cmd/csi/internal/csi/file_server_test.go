@@ -321,6 +321,7 @@ func TestFileCSI_FullRWXGRPCUnixSocketLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "gfile_01ap", apResp.GetVolume().GetVolumeId())
+	require.Equal(t, "mount-session", apResp.GetVolume().GetVolumeContext()["transport"])
 	require.Equal(t, "fsap_01new", apResp.GetVolume().GetVolumeContext()["accessPointId"])
 	require.Equal(t, "/csi/pvc-team-ap", apResp.GetVolume().GetVolumeContext()["exportPath"])
 	require.Equal(t, int64(1000), fakeProxy.lastProvision.GetPosixUid())
@@ -340,4 +341,28 @@ func TestFileCSI_FullRWXGRPCUnixSocketLifecycle(t *testing.T) {
 	require.NotNil(t, valResp.GetConfirmed())
 	require.Equal(t, "10.90.0.88", valResp.GetConfirmed().GetVolumeContext()["server"])
 	require.Equal(t, "/datasets/shared", valResp.GetConfirmed().GetVolumeContext()["exportPath"])
+}
+
+func TestProtectedStageFailsClosed(t *testing.T) {
+	m := &fakeFileMounter{nfsStaged: map[string]string{}}
+	s := csi.NewFileServer(csi.PluginConfig{NodeID: "node-a"}, nil, m)
+	cap := &csipb.VolumeCapability{AccessMode: &csipb.VolumeCapability_AccessMode{Mode: csipb.VolumeCapability_AccessMode_MULTI_NODE_READER_ONLY}, AccessType: &csipb.VolumeCapability_Mount{Mount: &csipb.VolumeCapability_MountVolume{}}}
+	attrs := map[string]string{"transport": "mount-session", "fileSystemId": "fs_example", "mountTargetId": "fsmt_example", "accessPointId": "fsap_example", "server": "10.1.1.2", "exportPath": "/data"}
+	req := &csipb.NodeStageVolumeRequest{VolumeId: "volume", StagingTargetPath: "/staging", VolumeCapability: cap, VolumeContext: attrs}
+	check := func(code codes.Code) {
+		t.Helper()
+		_, err := s.NodeStageVolume(t.Context(), req)
+		require.Equal(t, code, status.Code(err))
+		require.Empty(t, m.nfsStaged)
+	}
+	check(codes.FailedPrecondition)
+	s.EnableMountSessions(t.Context())
+	check(codes.Unauthenticated)
+	cap.GetMount().MountFlags = []string{"addr=10.0.0.1"}
+	check(codes.InvalidArgument)
+	cap.GetMount().MountFlags = nil
+	delete(attrs, "transport")
+	check(codes.FailedPrecondition)
+	_, err := s.NodePublishVolume(t.Context(), &csipb.NodePublishVolumeRequest{VolumeId: "volume", StagingTargetPath: "/staging", TargetPath: "/publish", VolumeCapability: cap, VolumeContext: attrs})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 }

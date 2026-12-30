@@ -42,6 +42,7 @@ func main() {
 	proxyURL := flag.String("edge-url", firstEnv("GROVE_PROXY_URL", "GROVE_EDGE_URL", "http://127.0.0.1:8083"), "Grove DataPlaneProxyService ConnectRPC URL")
 	token := flag.String("token", firstEnv("GROVE_PROXY_TOKEN", "GROVE_EDGE_TOKEN", ""), "DataPlaneProxyService bearer token")
 	healthAddr := flag.String("health-addr", envOr("GROVE_CSI_HEALTH_ADDR", ":8091"), "HTTP liveness/readiness probe listen address")
+	sessions := flag.Bool("mount-sessions", false, "Enable file mount sessions in an isolated Pod network")
 	flag.Parse()
 
 	resolvedZone := strings.TrimSpace(*zone)
@@ -75,6 +76,9 @@ func main() {
 	}
 	defer cleanupSock()
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	grpcSrv := grpc.NewServer()
 	pluginCfg := csi.PluginConfig{
 		Mode:                      *mode,
@@ -92,7 +96,11 @@ func main() {
 		csi.NewServer(pluginCfg, ctrl, csi.NewOSNodeMounter()).Register(grpcSrv)
 	case "file":
 		activeDriver = csi.FileDriverName
-		csi.NewFileServer(pluginCfg, ctrl, csi.NewOSNodeMounter()).Register(grpcSrv)
+		file := csi.NewFileServer(pluginCfg, ctrl, csi.NewOSNodeMounter())
+		if *sessions {
+			file.EnableMountSessions(ctx)
+		}
+		file.Register(grpcSrv)
 	default:
 		log.Error("unsupported --driver flag (expected block or file)", "driver", *driverKind)
 		os.Exit(1)
@@ -112,9 +120,6 @@ func main() {
 	}
 	mux.HandleFunc("/healthz", probeHandler)
 	mux.HandleFunc("/readyz", probeHandler)
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	healthSrv := &http.Server{Addr: *healthAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

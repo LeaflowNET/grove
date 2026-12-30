@@ -17,7 +17,7 @@ import (
 )
 
 // Version is reported by both Grove CSI drivers.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // DriverName is the registered Kubernetes CSIDriver name for Leaflow Grove block storage.
 const DriverName = "block.csi.grove.leaflow.cloud"

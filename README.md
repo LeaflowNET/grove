@@ -15,3 +15,18 @@ Published to GitHub Container Registry on every version tag:
 - `ghcr.io/leaflownet/grove/csi`
 - `ghcr.io/leaflownet/grove/ccm`
 - `ghcr.io/leaflownet/grove/podidentity`
+
+### Protected access points
+
+Run the file node plugin with `--mount-sessions` in a dedicated Pod network
+namespace. The controller provisions access points with `transport: mount-session`.
+A StorageClass must specify `csi.storage.k8s.io/node-stage-secret-name` and
+`csi.storage.k8s.io/node-stage-secret-namespace`. The referenced Secret contains
+a tenant mount credential (`apiToken`) and the regional mount server trust bundle
+(`ca.crt`). Grant mount read and, only if needed, mount write access.
+Keep credentials out of StorageClass parameters and PV attributes.
+
+The node plugin generates a new key for each lease renewal, checks the authorized
+export, and relays NFSv4.1 over mutual TLS. Missing authorization stops staging.
+After a node plugin restart, unstage and restage existing protected volumes to
+establish a new local relay. Plan maintenance for workloads using these volumes.
