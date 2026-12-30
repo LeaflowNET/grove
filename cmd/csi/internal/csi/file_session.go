@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LeaflowNET/grove/cmd/csi/internal/mount"
@@ -25,10 +26,11 @@ type fileSessions struct {
 }
 
 type stagedMount struct {
-	scope   mount.Scope
-	session *mount.Session
-	cancel  context.CancelFunc
-	path    string
+	credential *atomic.Pointer[string]
+	scope      mount.Scope
+	session    *mount.Session
+	cancel     context.CancelFunc
+	path       string
 }
 
 func (s *fileSessions) lock(volume string) func() {
@@ -59,7 +61,7 @@ func (s *FileServer) stageSession(ctx context.Context, req *pb.NodeStageVolumeRe
 			switch key {
 			case "ro":
 				ro = true
-			case "rw", "hard", "timeo", "rsize", "wsize", "retrans", "noresvport", "_netdev", "nosuid", "nodev", "noexec":
+			case "rw", "hard", "timeo", "rsize", "wsize", "retrans", "noresvport", "_netdev", "nosuid", "nodev", "noexec", "noatime":
 			default:
 				return status.Error(codes.InvalidArgument, "unsupported protected mount option")
 			}
@@ -82,6 +84,7 @@ func (s *FileServer) stageSession(ctx context.Context, req *pb.NodeStageVolumeRe
 			return status.Error(codes.FailedPrecondition, "staged session differs or has expired")
 		}
 		if mounted {
+			st.credential.Store(&token)
 			return nil
 		}
 		return status.Error(codes.FailedPrecondition, "unstage stale session first")
@@ -89,7 +92,9 @@ func (s *FileServer) stageSession(ctx context.Context, req *pb.NodeStageVolumeRe
 	if mounted {
 		return status.Error(codes.FailedPrecondition, "unstage untracked mount first")
 	}
-	auth := mount.ProjectAuthority{Token: func(context.Context) (string, error) { return token, nil }}
+	credential := new(atomic.Pointer[string])
+	credential.Store(&token)
+	auth := mount.ProjectAuthority{Token: func(context.Context) (string, error) { return *credential.Load(), nil }}
 	lease, err := mount.Open(ctx, scope, roots, auth)
 	if err != nil {
 		return status.Error(codes.PermissionDenied, "mount session authorization failed")
@@ -117,7 +122,7 @@ func (s *FileServer) stageSession(ctx context.Context, req *pb.NodeStageVolumeRe
 	if err = s.mounter.MountNFS41(ctx, ip, 2049, lease.Path(), path, ro, flags); err != nil {
 		return status.Error(codes.Internal, "protected NFS mount failed")
 	}
-	s.sessions.active.Store(v, &stagedMount{scope: scope, session: lease, path: path, cancel: cancel})
+	s.sessions.active.Store(v, &stagedMount{credential: credential, scope: scope, session: lease, path: path, cancel: cancel})
 	success = true
 	return nil
 }

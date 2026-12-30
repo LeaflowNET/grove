@@ -138,8 +138,8 @@ func (s *FileServer) CreateVolume(ctx context.Context, req *csipb.CreateVolumeRe
 	if isAccessPoint && transport == "" {
 		transport = sessionTransport
 	}
-	if transport != "" && (transport != sessionTransport || !isAccessPoint) {
-		return nil, status.Error(codes.InvalidArgument, "mount-session requires access-point provisioning")
+	if transport != "" && transport != sessionTransport {
+		return nil, status.Error(codes.InvalidArgument, "unsupported file transport")
 	}
 	fileSystemID := firstParam(params, "fileSystemId", "file_system_id")
 	if isAccessPoint && fileSystemID == "" {
@@ -192,8 +192,11 @@ func (s *FileServer) CreateVolume(ctx context.Context, req *csipb.CreateVolumeRe
 		ctxKeyMountTargetID:    out.MountTargetID,
 		ctxKeyProvisioningMode: out.ProvisioningMode,
 	}
+	if out.AccessPointID != "" {
+		transport = sessionTransport
+	}
 	if transport != "" {
-		if out.AccessPointID == "" || out.MountTargetID == "" || out.FileSystemID != fileSystemID {
+		if out.AccessPointID == "" || out.MountTargetID == "" || out.FileSystemID == "" || (isAccessPoint && out.FileSystemID != fileSystemID) {
 			return nil, status.Error(codes.FailedPrecondition, "missing protected volume identity")
 		}
 		volCtx["transport"] = transport
@@ -415,6 +418,10 @@ func (s *FileServer) NodePublishVolume(ctx context.Context, req *csipb.NodePubli
 		st := value.(*stagedMount)
 		if st.path != stagingPath || st.session.Path() == "" || st.scope.ReadOnly && !readOnly {
 			return nil, status.Error(codes.FailedPrecondition, "invalid staged session")
+		}
+		// Kubelet supplies the current node-publish Secret on each republish.
+		if token := strings.TrimSpace(req.GetSecrets()["apiToken"]); token != "" {
+			st.credential.Store(&token)
 		}
 	} else if req.GetVolumeContext()["transport"] != "" || req.GetVolumeContext()[ctxKeyAccessPointID] != "" {
 		return nil, status.Error(codes.FailedPrecondition, "stage authenticated volume first")

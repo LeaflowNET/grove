@@ -33,7 +33,10 @@ func (a ProjectAuthority) Issue(ctx context.Context, s Scope, prior string, csr 
 	}
 	req := mountRequest{Subject: s.Subject, ReadOnly: s.ReadOnly, AccessPointID: s.AccessPointID, SessionID: prior, CertificateRequest: string(csr)}
 	res, err := issueMount(ctx, token, s.FileSystemID, s.MountTargetID, req)
-	if err != nil || !sessionID.MatchString(res.ID) {
+	if err != nil {
+		return Lease{}, err
+	}
+	if !sessionID.MatchString(res.ID) {
 		return Lease{}, ErrUnavailable
 	}
 	addr, err := netip.ParseAddrPort(res.Address)
@@ -105,7 +108,7 @@ func request(ctx context.Context, method, path, token string, in, out any) error
 	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: noRedirect}
 	res, err := client.Do(req)
 	if err != nil {
-		return ErrUnavailable
+		return errTransient
 	}
 	defer res.Body.Close()
 	if method == http.MethodDelete {
@@ -114,6 +117,9 @@ func request(ctx context.Context, method, path, token string, in, out any) error
 			return nil
 		}
 		return ErrUnavailable
+	}
+	if res.StatusCode == 429 || res.StatusCode >= 500 {
+		return errTransient
 	}
 	if res.StatusCode != 200 && res.StatusCode != 201 {
 		return ErrUnavailable

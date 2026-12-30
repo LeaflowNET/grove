@@ -21,6 +21,7 @@ import (
 	"time"
 )
 
+var errTransient = errors.New("mount issuer temporarily unavailable")
 var ErrUnavailable = errors.New("mount authorization unavailable")
 
 type Scope struct {
@@ -186,9 +187,10 @@ func (s *Session) stop(sequence uint64) {
 // lease keep their original hard deadline. NFS reconnects with the new key.
 func (s *Session) Run(ctx context.Context) error {
 	defer s.stop(0)
+	var backoff time.Duration
 	for {
 		s.mu.Lock()
-		delay := time.Until(s.lease.RenewAt)
+		delay := max(backoff, time.Until(s.lease.RenewAt))
 		closed := s.closed
 		s.mu.Unlock()
 		if closed {
@@ -201,8 +203,14 @@ func (s *Session) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(delay):
 			if err := s.refresh(ctx); err != nil {
-				return err
+				// The independent expiry timer remains authoritative during issuer outages.
+				if !errors.Is(err, errTransient) {
+					return err
+				}
+				backoff = min(15*time.Second, max(time.Second, 2*backoff))
+				continue
 			}
+			backoff = 0
 		}
 	}
 }

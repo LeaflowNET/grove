@@ -21,7 +21,9 @@ Published to GitHub Container Registry on every version tag:
 Run the file node plugin with `--mount-sessions` in a dedicated Pod network
 namespace. The controller provisions access points with `transport: mount-session`.
 A StorageClass must specify `csi.storage.k8s.io/node-stage-secret-name` and
-`csi.storage.k8s.io/node-stage-secret-namespace`. The referenced Secret contains
+`csi.storage.k8s.io/node-stage-secret-namespace`, plus the corresponding
+`node-publish-secret-name` and `node-publish-secret-namespace` for credential
+rotation on republish. The referenced Secret contains
 a tenant mount credential (`apiToken`) and the regional mount server trust bundle
 (`ca.crt`). Grant mount read and, only if needed, mount write access.
 Keep credentials out of StorageClass parameters and PV attributes.

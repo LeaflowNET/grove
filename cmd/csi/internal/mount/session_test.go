@@ -18,14 +18,19 @@ import (
 )
 
 type issuer struct {
-	ca      *x509.Certificate
-	key     *ecdsa.PrivateKey
-	seq     uint64
-	modify  func(*Lease)
-	revoked string
+	ca        *x509.Certificate
+	key       *ecdsa.PrivateKey
+	seq       uint64
+	modify    func(*Lease)
+	revoked   string
+	transient bool
 }
 
 func (i *issuer) Issue(ctx context.Context, scope Scope, prior string, request []byte) (Lease, error) {
+	if prior != "" && i.transient {
+		i.transient = false
+		return Lease{}, errTransient
+	}
 	if prior != "" && i.revoked == "wait" {
 		<-ctx.Done()
 		return Lease{}, ctx.Err()
@@ -138,6 +143,22 @@ func TestLeaseRotation(t *testing.T) {
 		if !s.closed || s.config != nil {
 			t.Fatal("expired client retained")
 		}
+		auth.modify = nil
+		s = start()
+		auth.transient = true
+		priorSeq := auth.seq
+		retryDone := make(chan error, 1)
+		go func() { retryDone <- s.Run(t.Context()) }()
+		synctest.Wait()
+		time.Sleep(32 * time.Second)
+		synctest.Wait()
+		if s.closed || auth.seq != priorSeq+1 {
+			t.Fatal("transient renewal did not recover")
+		}
+		if err := s.Revoke(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		<-retryDone
 		auth.modify = nil
 		s = start()
 		peer := openStream()
