@@ -1,0 +1,316 @@
+syntax = "proto3";
+
+package grove.dataplane.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/LeaflowNET/grove/api/grove/dataplane/v1;dataplanev1";
+
+enum TaintEffect {
+  TAINT_EFFECT_UNSPECIFIED = 0;
+  TAINT_EFFECT_NO_SCHEDULE = 1;
+  TAINT_EFFECT_PREFER_NO_SCHEDULE = 2;
+  TAINT_EFFECT_NO_EXECUTE = 3;
+}
+
+message NodeTaint {
+  string key = 1;
+  string value = 2;
+  TaintEffect effect = 3;
+}
+
+message ProvisionClusterVolumeRequest {
+  string cluster_id = 1;
+  string csi_volume_name = 2;
+  string availability_zone_id = 3;
+  string volume_type_id = 4;
+  int64 size_gib = 5;
+  optional string pvc_namespace = 6;
+  optional string pvc_name = 7;
+  optional string source_snapshot_id = 8;
+}
+
+message ProvisionClusterVolumeResponse {
+  string cluster_volume_id = 1;
+  string blockstorage_volume_id = 2;
+  string device_serial = 3;
+  int64 size_gib = 4;
+  string availability_zone_id = 5;
+}
+
+message DeleteClusterVolumeRequest {
+  string cluster_id = 1;
+  string cluster_volume_id = 2;
+}
+
+message DeleteClusterVolumeResponse {}
+
+message AttachClusterVolumeRequest {
+  string cluster_id = 1;
+  string cluster_volume_id = 2;
+  string kubernetes_node_name = 3;
+}
+
+message AttachClusterVolumeResponse {
+  string device_serial = 1;
+}
+
+message DetachClusterVolumeRequest {
+  string cluster_id = 1;
+  string cluster_volume_id = 2;
+  string kubernetes_node_name = 3;
+}
+
+message DetachClusterVolumeResponse {}
+
+message ExpandClusterVolumeRequest {
+  string cluster_id = 1;
+  string cluster_volume_id = 2;
+  int64 size_gib = 3;
+}
+
+message ExpandClusterVolumeResponse {
+  int64 size_gib = 1;
+}
+
+message ClusterVolumeSnapshot {
+  string cluster_volume_snapshot_id = 1;
+  string source_cluster_volume_id = 2;
+  string blockstorage_snapshot_id = 3;
+  string csi_snapshot_name = 4;
+  int64 size_gib = 5;
+  bool ready_to_use = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message CreateClusterVolumeSnapshotRequest {
+  string cluster_id = 1;
+  string source_cluster_volume_id = 2;
+  string csi_snapshot_name = 3;
+  optional string snapshot_namespace = 4;
+  optional string snapshot_name = 5;
+}
+
+message CreateClusterVolumeSnapshotResponse {
+  ClusterVolumeSnapshot snapshot = 1;
+}
+
+message DeleteClusterVolumeSnapshotRequest {
+  string cluster_id = 1;
+  string cluster_volume_snapshot_id = 2;
+}
+
+message DeleteClusterVolumeSnapshotResponse {}
+
+message ListClusterVolumeSnapshotsRequest {
+  string cluster_id = 1;
+  optional string source_cluster_volume_id = 2;
+  optional string cluster_volume_snapshot_id = 3;
+}
+
+message ListClusterVolumeSnapshotsResponse {
+  repeated ClusterVolumeSnapshot snapshots = 1;
+}
+
+message VerifyNodeInstanceRequest {
+  string cluster_id = 1;
+  string kubernetes_node_name = 2;
+}
+
+message VerifyNodeInstanceResponse {
+  bool exists = 1;
+  bool running = 2;
+  string node_id = 3;
+  string provider_id = 4;
+  string region_code = 5;
+  string availability_zone_code = 6;
+  string instance_type_name = 7;
+  string network_ip = 8;
+  string fabric_port_id = 10;
+}
+
+message LoadBalancerPortSpec {
+  string name = 1;
+  string protocol = 2;
+  int32 port = 3;
+  int32 node_port = 4;
+}
+
+message SyncLoadBalancerRequest {
+  string cluster_id = 1;
+  string service_namespace = 2;
+  string service_name = 3;
+  string service_uid = 4;
+  string mode = 5;
+  repeated LoadBalancerPortSpec ports = 6;
+  repeated string allowed_source_cidrs = 7;
+  bool proxy_protocol = 8;
+  repeated string ready_node_names = 9;
+  bool ready_node_names_authoritative = 10;
+}
+
+message SyncLoadBalancerResponse {
+  string external_address = 1;
+  repeated LoadBalancerPortSpec allocated_ports = 2;
+}
+
+message DeleteLoadBalancerRequest {
+  string cluster_id = 1;
+  string service_uid = 2;
+}
+
+message DeleteLoadBalancerResponse {}
+
+message AutoscalableNodePool {
+  string node_pool_id = 1;
+  string name = 2;
+  int32 min_count = 3;
+  int32 max_count = 4;
+  int32 desired_count = 5;
+  int32 current_count = 6;
+  int32 ready_count = 7;
+  int32 node_vcpus = 8;
+  int64 node_memory_mib = 9;
+  map<string, string> node_labels = 10;
+  repeated NodeTaint node_taints = 11;
+  string status = 12;
+}
+
+message ListAutoscalablePoolsRequest {
+  string cluster_id = 1;
+}
+
+message ListAutoscalablePoolsResponse {
+  repeated AutoscalableNodePool pools = 1;
+  int64 scale_up_cooldown_seconds = 2;
+  int64 scale_down_delay_seconds = 3;
+}
+
+message RequestAutoScalePoolRequest {
+  string cluster_id = 1;
+  string node_pool_id = 2;
+  int32 desired_count = 3;
+  string reason = 4;
+  repeated string scale_down_node_names = 5;
+}
+
+message RequestAutoScalePoolResponse {
+  bool accepted = 1;
+  int32 effective_desired_count = 2;
+  string message = 3;
+}
+
+message ProvisionAutoNodeRequest {
+  string cluster_id = 1;
+  string node_pool_id = 2;
+  string node_claim_uid = 3;
+  string compute_instance_type_id = 4;
+  string availability_zone_id = 5;
+  map<string, string> extra_labels = 6;
+}
+
+message ProvisionAutoNodeResponse {
+  string node_id = 1;
+  string kubernetes_node_name = 2;
+  string provider_id = 3;
+}
+
+message ReleaseAutoNodeRequest {
+  string cluster_id = 1;
+  string node_id = 2;
+}
+
+message ReleaseAutoNodeResponse {}
+
+message ProvisionClusterFileVolumeRequest {
+  string cluster_id = 1;
+  string csi_volume_name = 2;
+  string provisioning_mode = 3;
+  int64 size_gib = 4;
+  optional string file_system_id = 5;
+  optional string subnet_id = 6;
+  optional string base_path = 7;
+  optional int64 posix_uid = 8;
+  optional int64 posix_gid = 9;
+  optional string creation_mode = 10;
+  optional string pvc_namespace = 11;
+  optional string pvc_name = 12;
+}
+
+message ProvisionClusterFileVolumeResponse {
+  string cluster_file_volume_id = 1;
+  string file_system_id = 2;
+  string mount_target_id = 3;
+  string access_point_id = 4;
+  string nfs_server = 5;
+  int32 nfs_port = 6;
+  string export_path = 7;
+  int64 size_gib = 8;
+  string provisioning_mode = 9;
+}
+
+message DeleteClusterFileVolumeRequest {
+  string cluster_id = 1;
+  string cluster_file_volume_id = 2;
+}
+
+message DeleteClusterFileVolumeResponse {}
+
+message ExpandClusterFileVolumeRequest {
+  string cluster_id = 1;
+  string cluster_file_volume_id = 2;
+  int64 size_gib = 3;
+}
+
+message ExpandClusterFileVolumeResponse {
+  int64 size_gib = 1;
+}
+
+message GetClusterFileMountRequest {
+  string cluster_id = 1;
+  string file_system_id = 2;
+  optional string access_point_id = 3;
+  optional string mount_target_id = 4;
+  optional string subnet_id = 5;
+}
+
+message GetClusterFileMountResponse {
+  string file_system_id = 1;
+  string mount_target_id = 2;
+  string access_point_id = 3;
+  string nfs_server = 4;
+  int32 nfs_port = 5;
+  string export_path = 6;
+}
+
+// DataPlaneProxyService serves authenticated unary proxy RPCs for CSI, CCM, and Autoscaler.
+service DataPlaneProxyService {
+  rpc ProvisionClusterVolume(ProvisionClusterVolumeRequest) returns (ProvisionClusterVolumeResponse);
+  rpc DeleteClusterVolume(DeleteClusterVolumeRequest) returns (DeleteClusterVolumeResponse);
+  rpc AttachClusterVolume(AttachClusterVolumeRequest) returns (AttachClusterVolumeResponse);
+  rpc DetachClusterVolume(DetachClusterVolumeRequest) returns (DetachClusterVolumeResponse);
+  rpc ExpandClusterVolume(ExpandClusterVolumeRequest) returns (ExpandClusterVolumeResponse);
+  rpc CreateClusterVolumeSnapshot(CreateClusterVolumeSnapshotRequest) returns (CreateClusterVolumeSnapshotResponse);
+  rpc DeleteClusterVolumeSnapshot(DeleteClusterVolumeSnapshotRequest) returns (DeleteClusterVolumeSnapshotResponse);
+  rpc ListClusterVolumeSnapshots(ListClusterVolumeSnapshotsRequest) returns (ListClusterVolumeSnapshotsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  rpc ProvisionClusterFileVolume(ProvisionClusterFileVolumeRequest) returns (ProvisionClusterFileVolumeResponse);
+  rpc DeleteClusterFileVolume(DeleteClusterFileVolumeRequest) returns (DeleteClusterFileVolumeResponse);
+  rpc ExpandClusterFileVolume(ExpandClusterFileVolumeRequest) returns (ExpandClusterFileVolumeResponse);
+  rpc GetClusterFileMount(GetClusterFileMountRequest) returns (GetClusterFileMountResponse);
+
+  rpc VerifyNodeInstance(VerifyNodeInstanceRequest) returns (VerifyNodeInstanceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc SyncLoadBalancer(SyncLoadBalancerRequest) returns (SyncLoadBalancerResponse);
+  rpc DeleteLoadBalancer(DeleteLoadBalancerRequest) returns (DeleteLoadBalancerResponse);
+
+  rpc ListAutoscalablePools(ListAutoscalablePoolsRequest) returns (ListAutoscalablePoolsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc RequestAutoScalePool(RequestAutoScalePoolRequest) returns (RequestAutoScalePoolResponse);
+  rpc ProvisionAutoNode(ProvisionAutoNodeRequest) returns (ProvisionAutoNodeResponse);
+  rpc ReleaseAutoNode(ReleaseAutoNodeRequest) returns (ReleaseAutoNodeResponse);
+}
